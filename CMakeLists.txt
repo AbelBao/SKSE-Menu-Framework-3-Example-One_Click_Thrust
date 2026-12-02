@@ -23,9 +23,9 @@ add_include_folder(vendor/include)
 
 
 cmake_minimum_required(VERSION 3.21)
-set(AUTHOR_NAME "AuthorName")
-set(PRODUCT_NAME "SKSEMenuFrameworkExample")
-set(BEAUTIFUL_NAME "SKSE Menu Framework Example")
+set(AUTHOR_NAME "Hels")
+set(PRODUCT_NAME "OneClickThrustSKSE")
+set(BEAUTIFUL_NAME "One Click Thrust SKSE")
 
 project(${PRODUCT_NAME} VERSION 3.0.0.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
