@@ -17,7 +17,7 @@ jobs:
 
     - name: Clone CommonLibSSE-NG (CommonLibVR ng)
       run: |
-        git clone --recursive https://github.com C:\CommonLibVR
+        git clone --recursive https://github.com/alandtse/CommonLibVR.git C:\CommonLibVR
         cd C:\CommonLibVR
         git checkout ng
         echo "COMMONLIB_SSE_FOLDER=C:\CommonLibVR" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
