@@ -12,7 +12,8 @@ namespace OneClickThrust
 {
     inline uint32_t triggerKeyCode = 260;   // Botón disparo directo 1-clic (260 = Mouse 5, 259 = Mouse 4)
     inline uint32_t modifierKeyCode = 0;    // Tecla modificadora opcional (0 = Off, 56 = LAlt, 86 = '<')
-    inline int holdDurationMs = 160;        // Retención en ms para que IDA complete su Arming Delay
+    inline uint32_t lastDetectedKey = 0;    // Muestra en vivo en el menú el último código pulsado
+    inline int holdDurationMs = 160;
 
     inline bool isTriggerActive = false;
     inline bool isModifierHeld = false;
@@ -52,56 +53,44 @@ namespace OneClickThrust
         }
     }
 
-    // Inyecta pulsación nativa de Clic Izquierdo en el bus de SKSE
-    void InjectMouseAttack(bool a_pressed, float a_heldSecs)
+    // Dispara el ataque normal directamente en el grafo de animación de 1.ª y 3.ª persona
+    void FireEngineAttack(RE::PlayerCharacter* a_player)
     {
-        if (auto inputMgr = RE::BSInputDeviceManager::GetSingleton()) {
-            float val = a_pressed ? 1.0f : 0.0f;
-            if (auto btn = RE::ButtonEvent::Create(RE::INPUT_DEVICE::kMouse, "Right Attack/Block", 0, val, a_heldSecs)) {
-                RE::InputEvent* ptr = btn;
-                inputMgr->SendEvent(&ptr);
-            }
-        }
+        if (!a_player) return;
+
+        // Fuerza dirección frontal (0.0) para que OAR (CFPAO/HEMA) o Vanilla usen la animación frontal/estocada
+        a_player->SetGraphVariableInt("iSyncTurnState", 0);
+        a_player->SetGraphVariableFloat("Direction", 0.0f);
+
+        // Envía la orden directa de inicio de ataque normal al motor
+        a_player->NotifyAnimationGraph("attackStart");
+
+        // Encola el cierre de pulsación de ataque (attackRelease) tras 30 ms para evitar que cargue un Power Attack
+        std::thread([]() {
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            SKSE::GetTaskInterface()->AddTask([]() {
+                if (auto p = RE::PlayerCharacter::GetSingleton()) {
+                    p->NotifyAnimationGraph("attackRelease");
+                }
+            });
+        }).detach();
     }
 
-    // Dispara directamente la estocada usando las animaciones ya cargadas en el juego (CFPAO / IDA / Vanilla)
     void TriggerThrust(RE::PlayerCharacter* a_player)
     {
         if (!a_player || isTriggerActive || isMCOorBFCOInstalled) {
             return;
         }
 
-        // Fuerza orientación frontal (0.0) en el motor para que OAR (CFPAO/HEMA) o Vanilla
-        // seleccionen su animación de estocada/ataque frontal ya cargada en memoria
-        a_player->SetGraphVariableInt("iSyncTurnState", 0);
-        a_player->SetGraphVariableFloat("Direction", 0.0f);
+        isTriggerActive = true;
+        FireEngineAttack(a_player);
 
-        if (isIDAInstalled) {
-            // Con IDA: inyecta el ataque normal para que IDA lea su propia dirección (izq/der)
-            // y dispare la estocada asignada en el perfil del usuario
-            isTriggerActive = true;
-            std::thread([]() {
-                SKSE::GetTaskInterface()->AddTask([]() {
-                    InjectMouseAttack(true, 0.0f);
-                });
-
-                std::this_thread::sleep_for(std::chrono::milliseconds(25));
-
-                SKSE::GetTaskInterface()->AddTask([]() {
-                    InjectMouseAttack(false, 0.025f);
-                });
-
-                std::this_thread::sleep_for(std::chrono::milliseconds(holdDurationMs));
-
-                SKSE::GetTaskInterface()->AddTask([]() {
-                    isTriggerActive = false;
-                });
-            }).detach();
-        } else {
-            // Sin IDA (CFPAO, HEMA o Vanilla puro): dispara el evento frontal nativo
-            // que OAR o el motor base resuelven automáticamente sin archivos externos
-            a_player->NotifyAnimationGraph("attackPowerStartForward");
-        }
+        std::thread([]() {
+            std::this_thread::sleep_for(std::chrono::milliseconds(holdDurationMs));
+            SKSE::GetTaskInterface()->AddTask([]() {
+                isTriggerActive = false;
+            });
+        }).detach();
     }
 
     class InputEventHandler : public RE::BSTEventSink<RE::InputEvent*>
@@ -115,7 +104,7 @@ namespace OneClickThrust
 
         RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_event, RE::BSTEventSource<RE::InputEvent*>*) override
         {
-            if (!a_event || RE::UI::GetSingleton()->GameIsPaused() || isMCOorBFCOInstalled) {
+            if (!a_event) {
                 return RE::BSEventNotifyControl::kContinue;
             }
 
@@ -126,14 +115,23 @@ namespace OneClickThrust
                         key += 256;
                     }
 
-                    // Botón dedicado de estocada en 1 clic
+                    if (button->IsDown()) {
+                        lastDetectedKey = key;
+                    }
+
+                    // No ejecutar ataques mientras hay menús abiertos
+                    if (RE::UI::GetSingleton()->GameIsPaused() || isMCOorBFCOInstalled) {
+                        continue;
+                    }
+
+                    // 1. Botón dedicado de estocada en 1 clic
                     if (triggerKeyCode > 0 && key == triggerKeyCode && button->IsDown()) {
                         if (auto player = RE::PlayerCharacter::GetSingleton(); player && player->IsWeaponDrawn()) {
                             TriggerThrust(player);
                         }
                     }
 
-                    // Tecla modificadora opcional: mientras se mantiene pulsada, fuerza dirección frontal
+                    // 2. Tecla modificadora opcional
                     if (modifierKeyCode > 0 && key == modifierKeyCode) {
                         if (button->IsDown()) {
                             isModifierHeld = true;
@@ -152,10 +150,11 @@ namespace OneClickThrust
 
     void __stdcall RenderMenu()
     {
-        ImGuiMCP::Text("One-Click Thrust SKSE (100%% Autonomo)");
+        ImGuiMCP::Text("One-Click Thrust SKSE");
         ImGuiMCP::Text("IDA: %s | MCO/BFCO: %s",
-            isIDAInstalled ? "Detectado (Soporte direccional activo)" : "No detectado (Modo CFPAO/Vanilla)",
-            isMCOorBFCOInstalled ? "Detectado (Plugin pausado)" : "No detectado");
+            isIDAInstalled ? "Detectado" : "No detectado",
+            isMCOorBFCOInstalled ? "Detectado (Pausado)" : "No detectado");
+        ImGuiMCP::Text("Ultimo codigo de tecla/boton detectado: %u", lastDetectedKey);
         ImGuiMCP::Separator();
 
         int tempTrigger = static_cast<int>(triggerKeyCode);
@@ -168,7 +167,7 @@ namespace OneClickThrust
             if (tempMod >= 0) modifierKeyCode = static_cast<uint32_t>(tempMod);
         }
 
-        ImGuiMCP::SliderInt("Retencion IDA (ms)", &holdDurationMs, 50, 350);
+        ImGuiMCP::SliderInt("Retencion (ms)", &holdDurationMs, 50, 350);
 
         if (ImGuiMCP::Button("Guardar Configuracion")) {
             SaveSettings();
