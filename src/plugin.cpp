@@ -3,150 +3,167 @@
 #include "SKSEMenuFramework.h"
 
 #include <Windows.h>
-#include <fstream>
-#include <filesystem>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
 #include <thread>
 #include <chrono>
 
 namespace OneClickThrust
 {
-    inline uint32_t triggerKeyCode = 260;   // Botón disparo directo 1-clic (260 = Mouse 5, 259 = Mouse 4)
-    inline uint32_t modifierKeyCode = 0;    // Tecla modificadora opcional (0 = Off, 56 = LAlt, 86 = '<')
-    inline uint32_t lastDetectedKey = 0;    // Muestra en vivo en el menú el último código pulsado
+    inline uint32_t triggerKeyCode = 260;   // 260 = Mouse 5 (Lateral adelante), 259 = Mouse 4
+    inline uint32_t modifierKeyCode = 0;    // 0 = Off, 56 = LAlt, 86 = '<'
+    inline uint32_t lastDetectedKey = 0;
     inline int holdDurationMs = 160;
+    inline char statusMessage[128] = "Listo";
 
     inline bool isTriggerActive = false;
     inline bool isModifierHeld = false;
     inline bool isIDAInstalled = false;
     inline bool isMCOorBFCOInstalled = false;
 
-    inline const char* iniPath = "Data/SKSE/Plugins/OneClickThrust.ini";
+    // Obtiene la ruta absoluta real a Data\SKSE\Plugins\OneClickThrust.ini (100% compatible con MO2 USVFS)
+    std::string GetIniFullPath()
+    {
+        char exePath[MAX_PATH]{};
+        GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+        std::string dir(exePath);
+        size_t pos = dir.find_last_of("\\/");
+        if (pos != std::string::npos) {
+            dir = dir.substr(0, pos);
+        }
+        return dir + "\\Data\\SKSE\\Plugins\\OneClickThrust.ini";
+    }
 
     void LoadSettings()
     {
-        if (std::filesystem::exists(iniPath)) {
-            std::ifstream file(iniPath);
-            std::string line;
-            while (std::getline(file, line)) {
-                try {
-                    if (line.rfind("TriggerKeyCode=", 0) == 0) {
-                        triggerKeyCode = static_cast<uint32_t>(std::stoul(line.substr(15)));
-                    } else if (line.rfind("ModifierKeyCode=", 0) == 0) {
-                        modifierKeyCode = static_cast<uint32_t>(std::stoul(line.substr(16)));
-                    } else if (line.rfind("HoldDurationMs=", 0) == 0) {
-                        holdDurationMs = std::stoi(line.substr(15));
-                    }
-                } catch (...) {}
+        std::string path = GetIniFullPath();
+        FILE* f = nullptr;
+        if (fopen_s(&f, path.c_str(), "r") == 0 && f) {
+            char line[256]{};
+            while (fgets(line, sizeof(line), f)) {
+                if (strncmp(line, "TriggerKeyCode=", 15) == 0) {
+                    triggerKeyCode = static_cast<uint32_t>(strtoul(line + 15, nullptr, 10));
+                } else if (strncmp(line, "ModifierKeyCode=", 16) == 0) {
+                    modifierKeyCode = static_cast<uint32_t>(strtoul(line + 16, nullptr, 10));
+                } else if (strncmp(line, "HoldDurationMs=", 15) == 0) {
+                    holdDurationMs = atoi(line + 15);
+                }
             }
+            fclose(f);
+            logger::info("Configuracion cargada desde {}", path);
         }
     }
 
     void SaveSettings()
     {
-        std::filesystem::create_directories("Data/SKSE/Plugins");
-        std::ofstream file(iniPath);
-        if (file.is_open()) {
-            file << "[Settings]\n";
-            file << "TriggerKeyCode=" << triggerKeyCode << "\n";
-            file << "ModifierKeyCode=" << modifierKeyCode << "\n";
-            file << "HoldDurationMs=" << holdDurationMs << "\n";
+        std::string path = GetIniFullPath();
+        FILE* f = nullptr;
+        if (fopen_s(&f, path.c_str(), "w") == 0 && f) {
+            fprintf(f, "[Settings]\n");
+            fprintf(f, "TriggerKeyCode=%u\n", triggerKeyCode);
+            fprintf(f, "ModifierKeyCode=%u\n", modifierKeyCode);
+            fprintf(f, "HoldDurationMs=%d\n", holdDurationMs);
+            fclose(f);
+            snprintf(statusMessage, sizeof(statusMessage), "Guardado en: %s", path.c_str());
+            logger::info("Configuracion guardada en {}", path);
+        } else {
+            snprintf(statusMessage, sizeof(statusMessage), "Error al guardar en: %s", path.c_str());
+            logger::error("No se pudo abrir {} para escritura", path);
         }
     }
 
-    // Dispara el ataque normal directamente en el grafo de animación de 1.ª y 3.ª persona
-    void FireEngineAttack(RE::PlayerCharacter* a_player)
+    // Dispara el ataque real a través de AttackBlockHandler de PlayerControls
+    void SendRealPlayerAttack(bool a_pressed, float a_heldSecs)
     {
-        if (!a_player) return;
+        auto controls = RE::PlayerControls::GetSingleton();
+        auto player = RE::PlayerCharacter::GetSingleton();
+        if (!controls || !controls->attackBlockHandler || !player) {
+            return;
+        }
 
-        // Fuerza dirección frontal (0.0) para que OAR (CFPAO/HEMA) o Vanilla usen la animación frontal/estocada
-        a_player->SetGraphVariableInt("iSyncTurnState", 0);
-        a_player->SetGraphVariableFloat("Direction", 0.0f);
+        // Fuerza dirección frontal (0.0) en el motor
+        player->SetGraphVariableInt("iSyncTurnState", 0);
+        player->SetGraphVariableFloat("Direction", 0.0f);
 
-        // Envía la orden directa de inicio de ataque normal al motor
-        a_player->NotifyAnimationGraph("attackStart");
-
-        // Encola el cierre de pulsación de ataque (attackRelease) tras 30 ms para evitar que cargue un Power Attack
-        std::thread([]() {
-            std::this_thread::sleep_for(std::chrono::milliseconds(30));
-            SKSE::GetTaskInterface()->AddTask([]() {
-                if (auto p = RE::PlayerCharacter::GetSingleton()) {
-                    p->NotifyAnimationGraph("attackRelease");
-                }
-            });
-        }).detach();
+        float val = a_pressed ? 1.0f : 0.0f;
+        if (auto btn = RE::ButtonEvent::Create(RE::INPUT_DEVICE::kMouse, "Right Attack/Block", 0, val, a_heldSecs)) {
+            controls->attackBlockHandler->ProcessButton(btn, &controls->data);
+        }
     }
 
-    void TriggerThrust(RE::PlayerCharacter* a_player)
+    void ExecuteThrust()
     {
-        if (!a_player || isTriggerActive || isMCOorBFCOInstalled) {
+        if (isTriggerActive || isMCOorBFCOInstalled) {
             return;
         }
 
         isTriggerActive = true;
-        FireEngineAttack(a_player);
 
         std::thread([]() {
+            SKSE::GetTaskInterface()->AddTask([]() {
+                SendRealPlayerAttack(true, 0.0f);
+            });
+
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+
+            SKSE::GetTaskInterface()->AddTask([]() {
+                SendRealPlayerAttack(false, 0.03f);
+            });
+
             std::this_thread::sleep_for(std::chrono::milliseconds(holdDurationMs));
+
             SKSE::GetTaskInterface()->AddTask([]() {
                 isTriggerActive = false;
             });
         }).detach();
     }
 
-    class InputEventHandler : public RE::BSTEventSink<RE::InputEvent*>
+    // Hook de entrada directo a través de SKSEMenuFramework (garantizado que recibe teclado y ratón)
+    bool __stdcall OnFrameworkInput(RE::InputEvent* a_event)
     {
-    public:
-        static InputEventHandler* GetSingleton()
-        {
-            static InputEventHandler singleton;
-            return &singleton;
+        if (!a_event) {
+            return false;
         }
 
-        RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_event, RE::BSTEventSource<RE::InputEvent*>*) override
-        {
-            if (!a_event) {
-                return RE::BSEventNotifyControl::kContinue;
+        if (auto button = a_event->AsButtonEvent()) {
+            uint32_t key = button->GetIDCode();
+            if (button->GetDevice() == RE::INPUT_DEVICE::kMouse) {
+                key += 256;
             }
 
-            for (auto event = *a_event; event; event = event->next) {
-                if (auto button = event->AsButtonEvent()) {
-                    uint32_t key = button->GetIDCode();
-                    if (button->GetDevice() == RE::INPUT_DEVICE::kMouse) {
-                        key += 256;
-                    }
+            if (button->IsDown()) {
+                lastDetectedKey = key;
+            }
 
-                    if (button->IsDown()) {
-                        lastDetectedKey = key;
-                    }
+            // Si hay algún menú abierto, no disparar ataques
+            if (RE::UI::GetSingleton()->GameIsPaused() || SKSEMenuFramework::IsAnyBlockingWindowOpened() || isMCOorBFCOInstalled) {
+                return false;
+            }
 
-                    // No ejecutar ataques mientras hay menús abiertos
-                    if (RE::UI::GetSingleton()->GameIsPaused() || isMCOorBFCOInstalled) {
-                        continue;
-                    }
-
-                    // 1. Botón dedicado de estocada en 1 clic
-                    if (triggerKeyCode > 0 && key == triggerKeyCode && button->IsDown()) {
-                        if (auto player = RE::PlayerCharacter::GetSingleton(); player && player->IsWeaponDrawn()) {
-                            TriggerThrust(player);
-                        }
-                    }
-
-                    // 2. Tecla modificadora opcional
-                    if (modifierKeyCode > 0 && key == modifierKeyCode) {
-                        if (button->IsDown()) {
-                            isModifierHeld = true;
-                            if (auto player = RE::PlayerCharacter::GetSingleton()) {
-                                player->SetGraphVariableFloat("Direction", 0.0f);
-                            }
-                        } else if (button->IsUp()) {
-                            isModifierHeld = false;
-                        }
-                    }
+            // 1. Disparo en 1 solo clic
+            if (triggerKeyCode > 0 && key == triggerKeyCode && button->IsDown()) {
+                if (auto player = RE::PlayerCharacter::GetSingleton(); player && player->IsWeaponDrawn()) {
+                    ExecuteThrust();
+                    return true; // Consume el botón para que no dispare otras acciones
                 }
             }
-            return RE::BSEventNotifyControl::kContinue;
+
+            // 2. Tecla modificadora opcional
+            if (modifierKeyCode > 0 && key == modifierKeyCode) {
+                if (button->IsDown()) {
+                    isModifierHeld = true;
+                    if (auto player = RE::PlayerCharacter::GetSingleton()) {
+                        player->SetGraphVariableFloat("Direction", 0.0f);
+                    }
+                } else if (button->IsUp()) {
+                    isModifierHeld = false;
+                }
+            }
         }
-    };
+        return false;
+    }
 
     void __stdcall RenderMenu()
     {
@@ -154,7 +171,7 @@ namespace OneClickThrust
         ImGuiMCP::Text("IDA: %s | MCO/BFCO: %s",
             isIDAInstalled ? "Detectado" : "No detectado",
             isMCOorBFCOInstalled ? "Detectado (Pausado)" : "No detectado");
-        ImGuiMCP::Text("Ultimo codigo de tecla/boton detectado: %u", lastDetectedKey);
+        ImGuiMCP::Text("Ultima tecla/boton detectado: %u", lastDetectedKey);
         ImGuiMCP::Separator();
 
         int tempTrigger = static_cast<int>(triggerKeyCode);
@@ -172,6 +189,7 @@ namespace OneClickThrust
         if (ImGuiMCP::Button("Guardar Configuracion")) {
             SaveSettings();
         }
+        ImGuiMCP::TextDisabled("%s", statusMessage);
     }
 
     void OnSKSEMessage(SKSE::MessagingInterface::Message* a_msg)
@@ -182,10 +200,6 @@ namespace OneClickThrust
                                    (GetModuleHandleA("BFCO.dll") != nullptr) ||
                                    (GetModuleHandleA("SkySA.dll") != nullptr);
             logger::info("OneClickThrust cargado. IDA: {}, MCO/BFCO: {}", isIDAInstalled, isMCOorBFCOInstalled);
-        } else if (a_msg->type == SKSE::MessagingInterface::kInputLoaded) {
-            if (auto input = RE::BSInputDeviceManager::GetSingleton()) {
-                input->AddEventSink(InputEventHandler::GetSingleton());
-            }
         }
     }
 }
@@ -203,6 +217,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
     if (SKSEMenuFramework::IsInstalled()) {
         SKSEMenuFramework::SetSection("One-Click Thrust");
         SKSEMenuFramework::AddSectionItem("Configuracion", OneClickThrust::RenderMenu);
+        SKSEMenuFramework::AddInputEvent(OneClickThrust::OnFrameworkInput);
     }
 
     return true;
