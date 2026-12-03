@@ -23,7 +23,7 @@ jobs:
         echo "COMMONLIB_SSE_FOLDER=C:\CommonLibVR" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
     - name: Configure CMake
-      run: cmake -B build -S . -G "Visual Studio 18 2026" -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_OVERLAY_PORTS="./cmake/ports" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
+      run: cmake -B build -S . -G "Visual Studio 18 2026" -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_OVERLAY_PORTS="./cmake/ports" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DCMAKE_CXX_FLAGS="/DSPDLOG_WCHAR_TO_UTF8_SUPPORT /EHsc"
 
     - name: Build Release
       run: cmake --build build --config Release
