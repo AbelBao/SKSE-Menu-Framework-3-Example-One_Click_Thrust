@@ -14,8 +14,8 @@
 
 namespace OneClickThrust
 {
-    inline uint32_t triggerKeyCode = 260;
-    inline uint32_t modifierKeyCode = 0;
+    inline uint32_t triggerKeyCode = 260;   // 260 = Mouse 5, 259 = Mouse 4
+    inline uint32_t modifierKeyCode = 0;    // 0 = Off, 56 = LAlt, 86 = '<'
     inline uint32_t lastDetectedKey = 0;
     inline int holdDurationMs = 160;
     inline char statusMessage[256] = "Listo";
@@ -26,21 +26,59 @@ namespace OneClickThrust
     inline bool isCFPAOLinked = false;
     inline bool isMCOorBFCOInstalled = false;
 
+    // Obtiene la carpeta real donde reside este .dll (ej. ...\mods\OneClickThrustSKSE\SKSE\Plugins)
+    std::filesystem::path GetDllFolder()
+    {
+        HMODULE hMod = nullptr;
+        GetModuleHandleExA(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCSTR>(&GetDllFolder),
+            &hMod);
+        char dllPath[MAX_PATH]{};
+        GetModuleFileNameA(hMod, dllPath, MAX_PATH);
+        return std::filesystem::path(dllPath).parent_path();
+    }
+
+    // Carpeta raíz del mod en MO2 (ej. ...\mods\OneClickThrustSKSE)
+    std::filesystem::path GetModRootFolder()
+    {
+        std::filesystem::path dllDir = GetDllFolder();
+        // Si estamos en ...\SKSE\Plugins, subimos dos niveles
+        if (dllDir.filename() == "Plugins" && dllDir.parent_path().filename() == "SKSE") {
+            return dllDir.parent_path().parent_path();
+        }
+        return dllDir;
+    }
+
     std::string GetGameRootDir()
     {
         char exePath[MAX_PATH]{};
         GetModuleFileNameA(nullptr, exePath, MAX_PATH);
-        std::string dir(exePath);
-        size_t pos = dir.find_last_of("\\/");
-        if (pos != std::string::npos) {
-            dir = dir.substr(0, pos);
-        }
-        return dir;
+        std::filesystem::path p(exePath);
+        return p.parent_path().string();
     }
 
     std::string GetIniFullPath()
     {
-        return GetGameRootDir() + "\\Data\\SKSE\\Plugins\\OneClickThrust.ini";
+        return (GetDllFolder() / "OneClickThrust.ini").string();
+    }
+
+    void SaveSettings()
+    {
+        std::string path = GetIniFullPath();
+        FILE* f = nullptr;
+        if (fopen_s(&f, path.c_str(), "w") == 0 && f) {
+            fprintf(f, "[Settings]\n");
+            fprintf(f, "TriggerKeyCode=%u\n", triggerKeyCode);
+            fprintf(f, "ModifierKeyCode=%u\n", modifierKeyCode);
+            fprintf(f, "HoldDurationMs=%d\n", holdDurationMs);
+            fclose(f);
+            snprintf(statusMessage, sizeof(statusMessage), "Guardado en: %s", path.c_str());
+            logger::info("Configuracion guardada en {}", path);
+        } else {
+            snprintf(statusMessage, sizeof(statusMessage), "Error al guardar en: %s", path.c_str());
+            logger::error("No se pudo guardar INI en {}", path);
+        }
     }
 
     void LoadSettings()
@@ -60,24 +98,9 @@ namespace OneClickThrust
             }
             fclose(f);
             logger::info("Configuracion cargada desde {}", path);
-        }
-    }
-
-    void SaveSettings()
-    {
-        std::string path = GetIniFullPath();
-        FILE* f = nullptr;
-        if (fopen_s(&f, path.c_str(), "w") == 0 && f) {
-            fprintf(f, "[Settings]\n");
-            fprintf(f, "TriggerKeyCode=%u\n", triggerKeyCode);
-            fprintf(f, "ModifierKeyCode=%u\n", modifierKeyCode);
-            fprintf(f, "HoldDurationMs=%d\n", holdDurationMs);
-            fclose(f);
-            snprintf(statusMessage, sizeof(statusMessage), "Configuracion guardada correctamente.");
-            logger::info("Configuracion guardada en {}", path);
         } else {
-            snprintf(statusMessage, sizeof(statusMessage), "Error al guardar el archivo INI.");
-            logger::error("No se pudo abrir {} para escritura", path);
+            // Crea el archivo .ini por defecto dentro de la carpeta del mod si no existe aún
+            SaveSettings();
         }
     }
 
@@ -92,9 +115,7 @@ namespace OneClickThrust
         }
 
         std::filesystem::create_symlink(a_sourceHkx, a_targetHkx, ec);
-        if (!ec) {
-            return true;
-        }
+        if (!ec) return true;
 
         if (CreateHardLinkA(a_targetHkx.string().c_str(), a_sourceHkx.string().c_str(), nullptr)) {
             return true;
@@ -109,33 +130,47 @@ namespace OneClickThrust
         namespace fs = std::filesystem;
         std::error_code ec;
 
-        fs::path oarBase = fs::path(GetGameRootDir()) / "Data" / "meshes" / "actors" / "character" / "_1stperson" / "animations" / "OpenAnimationReplacer";
-        fs::path cfpaoRight = oarBase / "CFPAO" / "2hSwordTh" / "_variants_2hm_attackright" / "2hm_attackright.hkx";
-        fs::path cfpaoLeft  = oarBase / "CFPAO" / "2hSwordTh" / "_variants_2hm_attackleft"  / "2hm_attackleft.hkx";
+        // Busca CFPAO en Data virtual (MO2 ya lo tiene montado en SKSEPluginLoad)
+        fs::path dataOarBase = fs::path(GetGameRootDir()) / "Data" / "meshes" / "actors" / "character" / "_1stperson" / "animations" / "OpenAnimationReplacer";
+        fs::path cfpaoRight = dataOarBase / "CFPAO" / "2hSwordTh" / "_variants_2hm_attackright" / "2hm_attackright.hkx";
+        fs::path cfpaoLeft  = dataOarBase / "CFPAO" / "2hSwordTh" / "_variants_2hm_attackleft"  / "2hm_attackleft.hkx";
 
-        fs::path modSubFolder = oarBase / "OneClickThrust" / "GreatswordThrust";
+        // Crea la estructura OAR directamente dentro de tu propia carpeta de mod en MO2
+        fs::path modOarRoot = GetModRootFolder() / "meshes" / "actors" / "character" / "_1stperson" / "animations" / "OpenAnimationReplacer" / "OneClickThrust";
+        fs::path modSubFolder = modOarRoot / "GreatswordThrust";
 
         if (fs::exists(cfpaoRight, ec) || fs::exists(cfpaoLeft, ec)) {
             fs::create_directories(modSubFolder, ec);
-            
-            fs::path jsonPath = modSubFolder / "config.json";
-            std::ofstream jsonFile(jsonPath);
-            if (jsonFile.is_open()) {
-                jsonFile << "{\n"
-                         << "  \"name\": \"One-Click Thrust Greatsword (Auto-CFPAO)\",\n"
-                         << "  \"priority\": 950000,\n"
-                         << "  \"conditions\": [\n"
-                         << "    {\n"
-                         << "      \"condition\": \"GraphVariable\",\n"
-                         << "      \"requiredVersion\": \"1.0.0.0\",\n"
-                         << "      \"Graph variable\": \"bOneClickThrust\",\n"
-                         << "      \"Graph variable type\": \"Bool\",\n"
-                         << "      \"Comparison\": \"==\",\n"
-                         << "      \"Numeric value\": 1.0\n"
-                         << "    }\n"
-                         << "  ]\n"
+
+            // 1. config.json raíz obligatorio para que OAR reconozca el mod
+            std::ofstream rootJson(modOarRoot / "config.json");
+            if (rootJson.is_open()) {
+                rootJson << "{\n"
+                         << "  \"name\": \"One-Click Thrust SKSE\",\n"
+                         << "  \"author\": \"AbelBao\",\n"
+                         << "  \"description\": \"Auto-linked thrust animations for One-Click Thrust.\"\n"
                          << "}\n";
-                jsonFile.close();
+                rootJson.close();
+            }
+
+            // 2. config.json del submod con la sintaxis oficial GraphVariable de OAR
+            std::ofstream subJson(modSubFolder / "config.json");
+            if (subJson.is_open()) {
+                subJson << "{\n"
+                        << "  \"name\": \"Greatsword Thrust (Auto-CFPAO)\",\n"
+                        << "  \"priority\": 950000,\n"
+                        << "  \"conditions\": [\n"
+                        << "    {\n"
+                        << "      \"condition\": \"GraphVariable\",\n"
+                        << "      \"requiredVersion\": \"1.0.0.0\",\n"
+                        << "      \"Graph variable\": \"bOneClickThrust\",\n"
+                        << "      \"Graph variable type\": \"Bool\",\n"
+                        << "      \"Comparison\": \"==\",\n"
+                        << "      \"Numeric value\": 1.0\n"
+                        << "    }\n"
+                        << "  ]\n"
+                        << "}\n";
+                subJson.close();
             }
 
             bool linkedR = LinkAnimationFile(cfpaoRight, modSubFolder / "2hm_attackright.hkx");
@@ -145,10 +180,10 @@ namespace OneClickThrust
             if (linkedL) LinkAnimationFile(cfpaoLeft,  modSubFolder / "2hm_attackleftintro.hkx");
 
             isCFPAOLinked = (linkedR || linkedL);
-            logger::info("Auto-deteccion CFPAO completada. Enlazado: {}", isCFPAOLinked);
+            logger::info("CFPAO enlazado en {}. Estado: {}", modOarRoot.string(), isCFPAOLinked);
         } else {
-            if (fs::exists(oarBase / "OneClickThrust", ec)) {
-                fs::remove_all(oarBase / "OneClickThrust", ec);
+            if (fs::exists(modOarRoot, ec)) {
+                fs::remove_all(modOarRoot, ec);
             }
             isCFPAOLinked = false;
             logger::info("CFPAO no detectado. Usando modo Vanilla/Estandar.");
@@ -299,10 +334,7 @@ namespace OneClickThrust
             isMCOorBFCOInstalled = (GetModuleHandleA("Attack.dll") != nullptr) ||
                                    (GetModuleHandleA("BFCO.dll") != nullptr) ||
                                    (GetModuleHandleA("SkySA.dll") != nullptr);
-
-            SetupAdaptiveOARSubmods();
-
-            logger::info("OneClickThrust cargado. CFPAO: {}, IDA: {}, MCO/BFCO: {}", isCFPAOLinked, isIDAInstalled, isMCOorBFCOInstalled);
+            logger::info("OneClickThrust listo. CFPAO: {}, IDA: {}, MCO/BFCO: {}", isCFPAOLinked, isIDAInstalled, isMCOorBFCOInstalled);
         }
     }
 }
@@ -312,6 +344,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
     SKSE::Init(a_skse);
     SetupLog();
     OneClickThrust::LoadSettings();
+    OneClickThrust::SetupAdaptiveOARSubmods();
 
     if (auto messaging = SKSE::GetMessagingInterface()) {
         messaging->RegisterListener(OneClickThrust::OnSKSEMessage);
