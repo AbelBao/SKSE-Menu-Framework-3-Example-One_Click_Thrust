@@ -117,7 +117,7 @@ namespace OneClickThrust
 
         if (fs::exists(cfpaoRight, ec) || fs::exists(cfpaoLeft, ec)) {
             fs::create_directories(modSubFolder, ec);
-
+            
             fs::path jsonPath = modSubFolder / "config.json";
             std::ofstream jsonFile(jsonPath);
             if (jsonFile.is_open()) {
@@ -126,10 +126,12 @@ namespace OneClickThrust
                          << "  \"priority\": 950000,\n"
                          << "  \"conditions\": [\n"
                          << "    {\n"
-                         << "      \"condition\": \"CompareValues\",\n"
-                         << "      \"valueA\": { \"graphVariable\": \"bOneClickThrust\", \"graphVariableType\": \"Bool\" },\n"
-                         << "      \"comparison\": \"==\",\n"
-                         << "      \"valueB\": { \"value\": 1.0 }\n"
+                         << "      \"condition\": \"GraphVariable\",\n"
+                         << "      \"requiredVersion\": \"1.0.0.0\",\n"
+                         << "      \"Graph variable\": \"bOneClickThrust\",\n"
+                         << "      \"Graph variable type\": \"Bool\",\n"
+                         << "      \"Comparison\": \"==\",\n"
+                         << "      \"Numeric value\": 1.0\n"
                          << "    }\n"
                          << "  ]\n"
                          << "}\n";
