@@ -7,24 +7,26 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <filesystem>
+#include <fstream>
 #include <thread>
 #include <chrono>
 
 namespace OneClickThrust
 {
-    inline uint32_t triggerKeyCode = 260;   // 260 = Mouse 5 (Lateral adelante), 259 = Mouse 4
-    inline uint32_t modifierKeyCode = 0;    // 0 = Off, 56 = LAlt, 86 = '<'
+    inline uint32_t triggerKeyCode = 260;
+    inline uint32_t modifierKeyCode = 0;
     inline uint32_t lastDetectedKey = 0;
     inline int holdDurationMs = 160;
-    inline char statusMessage[128] = "Listo";
+    inline char statusMessage[256] = "Listo";
 
     inline bool isTriggerActive = false;
     inline bool isModifierHeld = false;
     inline bool isIDAInstalled = false;
+    inline bool isCFPAOLinked = false;
     inline bool isMCOorBFCOInstalled = false;
 
-    // Obtiene la ruta absoluta real a Data\SKSE\Plugins\OneClickThrust.ini (100% compatible con MO2 USVFS)
-    std::string GetIniFullPath()
+    std::string GetGameRootDir()
     {
         char exePath[MAX_PATH]{};
         GetModuleFileNameA(nullptr, exePath, MAX_PATH);
@@ -33,7 +35,12 @@ namespace OneClickThrust
         if (pos != std::string::npos) {
             dir = dir.substr(0, pos);
         }
-        return dir + "\\Data\\SKSE\\Plugins\\OneClickThrust.ini";
+        return dir;
+    }
+
+    std::string GetIniFullPath()
+    {
+        return GetGameRootDir() + "\\Data\\SKSE\\Plugins\\OneClickThrust.ini";
     }
 
     void LoadSettings()
@@ -66,15 +73,101 @@ namespace OneClickThrust
             fprintf(f, "ModifierKeyCode=%u\n", modifierKeyCode);
             fprintf(f, "HoldDurationMs=%d\n", holdDurationMs);
             fclose(f);
-            snprintf(statusMessage, sizeof(statusMessage), "Guardado en: %s", path.c_str());
+            snprintf(statusMessage, sizeof(statusMessage), "Configuracion guardada correctamente.");
             logger::info("Configuracion guardada en {}", path);
         } else {
-            snprintf(statusMessage, sizeof(statusMessage), "Error al guardar en: %s", path.c_str());
+            snprintf(statusMessage, sizeof(statusMessage), "Error al guardar el archivo INI.");
             logger::error("No se pudo abrir {} para escritura", path);
         }
     }
 
-    // Dispara el ataque real a través de AttackBlockHandler de PlayerControls
+    bool LinkAnimationFile(const std::filesystem::path& a_sourceHkx, const std::filesystem::path& a_targetHkx)
+    {
+        std::error_code ec;
+        if (!std::filesystem::exists(a_sourceHkx, ec)) {
+            return false;
+        }
+        if (std::filesystem::exists(a_targetHkx, ec)) {
+            std::filesystem::remove(a_targetHkx, ec);
+        }
+
+        std::filesystem::create_symlink(a_sourceHkx, a_targetHkx, ec);
+        if (!ec) {
+            return true;
+        }
+
+        if (CreateHardLinkA(a_targetHkx.string().c_str(), a_sourceHkx.string().c_str(), nullptr)) {
+            return true;
+        }
+
+        std::filesystem::copy_file(a_sourceHkx, a_targetHkx, std::filesystem::copy_options::overwrite_existing, ec);
+        return !ec;
+    }
+
+    void SetupAdaptiveOARSubmods()
+    {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+
+        fs::path oarBase = fs::path(GetGameRootDir()) / "Data" / "meshes" / "actors" / "character" / "_1stperson" / "animations" / "OpenAnimationReplacer";
+        fs::path cfpaoRight = oarBase / "CFPAO" / "2hSwordTh" / "_variants_2hm_attackright" / "2hm_attackright.hkx";
+        fs::path cfpaoLeft  = oarBase / "CFPAO" / "2hSwordTh" / "_variants_2hm_attackleft"  / "2hm_attackleft.hkx";
+
+        fs::path modSubFolder = oarBase / "OneClickThrust" / "GreatswordThrust";
+
+        if (fs::exists(cfpaoRight, ec) || fs::exists(cfpaoLeft, ec)) {
+            fs::create_directories(modSubFolder, ec);
+
+            fs::path jsonPath = modSubFolder / "config.json";
+            std::ofstream jsonFile(jsonPath);
+            if (jsonFile.is_open()) {
+                jsonFile << "{\n"
+                         << "  \"name\": \"One-Click Thrust Greatsword (Auto-CFPAO)\",\n"
+                         << "  \"priority\": 950000,\n"
+                         << "  \"conditions\": [\n"
+                         << "    {\n"
+                         << "      \"condition\": \"CompareValues\",\n"
+                         << "      \"valueA\": { \"graphVariable\": \"bOneClickThrust\", \"graphVariableType\": \"Bool\" },\n"
+                         << "      \"comparison\": \"==\",\n"
+                         << "      \"valueB\": { \"value\": 1.0 }\n"
+                         << "    }\n"
+                         << "  ]\n"
+                         << "}\n";
+                jsonFile.close();
+            }
+
+            bool linkedR = LinkAnimationFile(cfpaoRight, modSubFolder / "2hm_attackright.hkx");
+            bool linkedL = LinkAnimationFile(cfpaoLeft,  modSubFolder / "2hm_attackleft.hkx");
+
+            if (linkedR) LinkAnimationFile(cfpaoRight, modSubFolder / "2hm_attackrightintro.hkx");
+            if (linkedL) LinkAnimationFile(cfpaoLeft,  modSubFolder / "2hm_attackleftintro.hkx");
+
+            isCFPAOLinked = (linkedR || linkedL);
+            logger::info("Auto-deteccion CFPAO completada. Enlazado: {}", isCFPAOLinked);
+        } else {
+            if (fs::exists(oarBase / "OneClickThrust", ec)) {
+                fs::remove_all(oarBase / "OneClickThrust", ec);
+            }
+            isCFPAOLinked = false;
+            logger::info("CFPAO no detectado. Usando modo Vanilla/Estandar.");
+        }
+    }
+    void SetThrustGraphVar(bool a_active)
+    {
+        if (auto player = RE::PlayerCharacter::GetSingleton()) {
+            player->SetGraphVariableBool("bOneClickThrust", a_active);
+
+            RE::BSAnimationGraphManagerPtr graphManager;
+            if (player->GetAnimationGraphManager(graphManager) && graphManager) {
+                for (auto& graph : graphManager->graphs) {
+                    if (graph) {
+                        graph->SetGraphVariableBool("bOneClickThrust", a_active);
+                    }
+                }
+            }
+        }
+    }
+
     void SendRealPlayerAttack(bool a_pressed, float a_heldSecs)
     {
         auto controls = RE::PlayerControls::GetSingleton();
@@ -83,7 +176,6 @@ namespace OneClickThrust
             return;
         }
 
-        // Fuerza dirección frontal (0.0) en el motor
         player->SetGraphVariableInt("iSyncTurnState", 0);
         player->SetGraphVariableFloat("Direction", 0.0f);
 
@@ -99,7 +191,17 @@ namespace OneClickThrust
             return;
         }
 
+        if (!isCFPAOLinked) {
+            if (auto player = RE::PlayerCharacter::GetSingleton()) {
+                player->SetGraphVariableInt("iSyncTurnState", 0);
+                player->SetGraphVariableFloat("Direction", 0.0f);
+                player->NotifyAnimationGraph("attackPowerStartForward");
+            }
+            return;
+        }
+
         isTriggerActive = true;
+        SetThrustGraphVar(true);
 
         std::thread([]() {
             SKSE::GetTaskInterface()->AddTask([]() {
@@ -116,11 +218,11 @@ namespace OneClickThrust
 
             SKSE::GetTaskInterface()->AddTask([]() {
                 isTriggerActive = false;
+                SetThrustGraphVar(false);
             });
         }).detach();
     }
 
-    // Hook de entrada directo a través de SKSEMenuFramework (garantizado que recibe teclado y ratón)
     bool __stdcall OnFrameworkInput(RE::InputEvent* a_event)
     {
         if (!a_event) {
@@ -137,28 +239,24 @@ namespace OneClickThrust
                 lastDetectedKey = key;
             }
 
-            // Si hay algún menú abierto, no disparar ataques
             if (RE::UI::GetSingleton()->GameIsPaused() || SKSEMenuFramework::IsAnyBlockingWindowOpened() || isMCOorBFCOInstalled) {
                 return false;
             }
 
-            // 1. Disparo en 1 solo clic
             if (triggerKeyCode > 0 && key == triggerKeyCode && button->IsDown()) {
                 if (auto player = RE::PlayerCharacter::GetSingleton(); player && player->IsWeaponDrawn()) {
                     ExecuteThrust();
-                    return true; // Consume el botón para que no dispare otras acciones
+                    return true;
                 }
             }
 
-            // 2. Tecla modificadora opcional
             if (modifierKeyCode > 0 && key == modifierKeyCode) {
                 if (button->IsDown()) {
                     isModifierHeld = true;
-                    if (auto player = RE::PlayerCharacter::GetSingleton()) {
-                        player->SetGraphVariableFloat("Direction", 0.0f);
-                    }
+                    SetThrustGraphVar(true);
                 } else if (button->IsUp()) {
                     isModifierHeld = false;
+                    SetThrustGraphVar(false);
                 }
             }
         }
@@ -168,9 +266,9 @@ namespace OneClickThrust
     void __stdcall RenderMenu()
     {
         ImGuiMCP::Text("One-Click Thrust SKSE");
-        ImGuiMCP::Text("IDA: %s | MCO/BFCO: %s",
-            isIDAInstalled ? "Detectado" : "No detectado",
-            isMCOorBFCOInstalled ? "Detectado (Pausado)" : "No detectado");
+        ImGuiMCP::Text("CFPAO Auto-Link: %s | IDA: %s",
+            isCFPAOLinked ? "Activo (Estocadas enlazadas)" : "No detectado (Modo Vanilla)",
+            isIDAInstalled ? "Detectado" : "No detectado");
         ImGuiMCP::Text("Ultima tecla/boton detectado: %u", lastDetectedKey);
         ImGuiMCP::Separator();
 
@@ -199,7 +297,10 @@ namespace OneClickThrust
             isMCOorBFCOInstalled = (GetModuleHandleA("Attack.dll") != nullptr) ||
                                    (GetModuleHandleA("BFCO.dll") != nullptr) ||
                                    (GetModuleHandleA("SkySA.dll") != nullptr);
-            logger::info("OneClickThrust cargado. IDA: {}, MCO/BFCO: {}", isIDAInstalled, isMCOorBFCOInstalled);
+
+            SetupAdaptiveOARSubmods();
+
+            logger::info("OneClickThrust cargado. CFPAO: {}, IDA: {}, MCO/BFCO: {}", isCFPAOLinked, isIDAInstalled, isMCOorBFCOInstalled);
         }
     }
 }
