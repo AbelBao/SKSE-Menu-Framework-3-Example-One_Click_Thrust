@@ -154,24 +154,31 @@ namespace OneClickThrust
             }
 
             // 2. config.json del submod con la sintaxis oficial GraphVariable de OAR
-            std::ofstream subJson(modSubFolder / "config.json");
+                        std::ofstream subJson(modSubFolder / "config.json");
             if (subJson.is_open()) {
                 subJson << "{\n"
                         << "  \"name\": \"Greatsword Thrust (Auto-CFPAO)\",\n"
                         << "  \"priority\": 950000,\n"
                         << "  \"conditions\": [\n"
                         << "    {\n"
-                        << "      \"condition\": \"GraphVariable\",\n"
+                        << "      \"condition\": \"CompareValues\",\n"
                         << "      \"requiredVersion\": \"1.0.0.0\",\n"
-                        << "      \"Graph variable\": \"bOneClickThrust\",\n"
-                        << "      \"Graph variable type\": \"Bool\",\n"
+                        << "      \"Value A\": {\n"
+                        << "        \"type\": \"GraphVariable\",\n"
+                        << "        \"Graph variable\": \"bOneClickThrust\",\n"
+                        << "        \"Graph variable type\": \"Bool\"\n"
+                        << "      },\n"
                         << "      \"Comparison\": \"==\",\n"
-                        << "      \"Numeric value\": 1.0\n"
+                        << "      \"Value B\": {\n"
+                        << "        \"type\": \"Static\",\n"
+                        << "        \"Static value\": 1.0\n"
+                        << "      }\n"
                         << "    }\n"
                         << "  ]\n"
                         << "}\n";
                 subJson.close();
             }
+
 
             bool linkedR = LinkAnimationFile(cfpaoRight, modSubFolder / "2hm_attackright.hkx");
             bool linkedL = LinkAnimationFile(cfpaoLeft,  modSubFolder / "2hm_attackleft.hkx");
