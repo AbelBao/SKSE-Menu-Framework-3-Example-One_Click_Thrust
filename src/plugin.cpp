@@ -186,15 +186,22 @@ namespace OneClickThrust
             WriteOARSubmodJson(folderLeft,  "Greatsword Thrust Left",  950001, 1.0f);
 
             bool linkedR = LinkAnimationFile(cfpaoRight, folderRight / "2hm_attackright.hkx");
-            if (linkedR) LinkAnimationFile(cfpaoRight, folderRight / "2hm_attackrightintro.hkx");
+            if (linkedR) {
+                LinkAnimationFile(cfpaoRight, folderRight / "2hm_attackrightintro.hkx");
+                LinkAnimationFile(cfpaoRight, folderRight / "2hm_attackleft.hkx");
+                LinkAnimationFile(cfpaoRight, folderRight / "2hm_attackleftintro.hkx");
+            }
 
-            // Mapea la estocada izquierda sobre attackright para que dispare al instante en el primer golpe
             fs::path srcL = fs::exists(cfpaoLeft, ec) ? cfpaoLeft : cfpaoRight;
             bool linkedL = LinkAnimationFile(srcL, folderLeft / "2hm_attackright.hkx");
-            if (linkedL) LinkAnimationFile(srcL, folderLeft / "2hm_attackrightintro.hkx");
+            if (linkedL) {
+                LinkAnimationFile(srcL, folderLeft / "2hm_attackrightintro.hkx");
+                LinkAnimationFile(srcL, folderLeft / "2hm_attackleft.hkx");
+                LinkAnimationFile(srcL, folderLeft / "2hm_attackleftintro.hkx");
+            }
 
             isCFPAOLinked = (linkedR || linkedL);
-            logger::info("CFPAO direccional enlazado (Izq/Der). Estado: {}", isCFPAOLinked);
+            logger::info("CFPAO direccional enlazado. Estado: {}", isCFPAOLinked);
         } else {
             if (fs::exists(modOarRoot, ec)) fs::remove_all(modOarRoot, ec);
             isCFPAOLinked = false;
@@ -219,18 +226,13 @@ namespace OneClickThrust
         }
     }
 
-    // Envía la pulsación de ataque al bus real de BSInputDeviceManager usando UserEvents::rightAttack
-    void DispatchAttackInput(bool a_pressed, float a_heldSecs)
+    // Envía un clic izquierdo real a nivel de Windows SendInput (mismo nivel de privilegios que Skyrim)
+    void SendHardwareLeftClick(bool a_down)
     {
-        auto inputMgr = RE::BSInputDeviceManager::GetSingleton();
-        auto userEvents = RE::UserEvents::GetSingleton();
-        if (!inputMgr || !userEvents) return;
-
-        float val = a_pressed ? 1.0f : 0.0f;
-        if (auto btn = RE::ButtonEvent::Create(RE::INPUT_DEVICE::kMouse, userEvents->rightAttack, 0, val, a_heldSecs)) {
-            RE::InputEvent* ptr = btn;
-            inputMgr->SendEvent(&ptr);
-        }
+        INPUT input{};
+        input.type = INPUT_MOUSE;
+        input.mi.dwFlags = a_down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP;
+        SendInput(1, &input, sizeof(INPUT));
     }
 
     void ExecuteThrust()
@@ -252,16 +254,12 @@ namespace OneClickThrust
         UpdateThrustGraphVars();
 
         std::thread([]() {
-            SKSE::GetTaskInterface()->AddTask([]() {
-                DispatchAttackInput(true, 0.0f);
-            });
-
+            // 1. Dispara clic izquierdo real para que Skyrim e IDA arranquen el golpe
+            SendHardwareLeftClick(true);
             std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            SendHardwareLeftClick(false);
 
-            SKSE::GetTaskInterface()->AddTask([]() {
-                DispatchAttackInput(false, 0.03f);
-            });
-
+            // 2. Mantiene bOneClickThrust activo hasta superar el Arming Delay de IDA
             std::this_thread::sleep_for(std::chrono::milliseconds(holdDurationMs));
 
             SKSE::GetTaskInterface()->AddTask([]() {
@@ -277,16 +275,14 @@ namespace OneClickThrust
             return false;
         }
 
-        // Si el jugador está haciendo una estocada activa, bloquea micro-movimientos de ratón
-        // para impedir que IDA sobrescriba la estocada de OAR por un corte lateral
+        // Lee la dirección horizontal del ratón sin bloquear jamás el movimiento de cámara
         if (auto mouse = a_event->AsMouseMoveEvent()) {
-            if (isTriggerActive || isModifierHeld) {
-                return true;
-            }
-            if (mouse->mouseInputX < -2) {
+            if (mouse->mouseInputX < -3) {
                 preferLeftSide = true;
-            } else if (mouse->mouseInputX > 2) {
+                if (isModifierHeld) UpdateThrustGraphVars();
+            } else if (mouse->mouseInputX > 3) {
                 preferLeftSide = false;
+                if (isModifierHeld) UpdateThrustGraphVars();
             }
             return false;
         }
