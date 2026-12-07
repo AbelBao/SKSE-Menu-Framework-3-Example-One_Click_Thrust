@@ -14,10 +14,10 @@
 
 namespace OneClickThrust
 {
-    inline uint32_t triggerKeyCode = 260;   // 260 = Mouse 5, 259 = Mouse 4
+    inline uint32_t triggerKeyCode = 260;   // 260 = Mouse 5 (Lateral adelante), 259 = Mouse 4
     inline uint32_t modifierKeyCode = 0;    // 0 = Off, 56 = LAlt, 86 = '<'
     inline uint32_t lastDetectedKey = 0;
-    inline int holdDurationMs = 160;
+    inline int holdDurationMs = 180;
     inline char statusMessage[256] = "Listo";
 
     inline bool isTriggerActive = false;
@@ -113,7 +113,7 @@ namespace OneClickThrust
         return !ec;
     }
 
-    void WriteOARSubmodJson(const std::filesystem::path& a_folder, const char* a_name, int a_priority, float a_leftVal)
+    void WriteOARSubmodJson(const std::filesystem::path& a_folder, const char* a_name, int a_priority, int a_leftIntVal)
     {
         std::ofstream subJson(a_folder / "config.json");
         if (subJson.is_open()) {
@@ -140,13 +140,13 @@ namespace OneClickThrust
                     << "      \"requiredVersion\": \"1.0.0.0\",\n"
                     << "      \"Value A\": {\n"
                     << "        \"type\": \"GraphVariable\",\n"
-                    << "        \"Graph variable\": \"bThrustLeft\",\n"
-                    << "        \"Graph variable type\": \"Bool\"\n"
+                    << "        \"Graph variable\": \"iThrustLeft\",\n"
+                    << "        \"Graph variable type\": \"Int\"\n"
                     << "      },\n"
                     << "      \"Comparison\": \"==\",\n"
                     << "      \"Value B\": {\n"
                     << "        \"type\": \"Static\",\n"
-                    << "        \"Static value\": " << (a_leftVal > 0.5f ? "1.0" : "0.0") << "\n"
+                    << "        \"Static value\": " << a_leftIntVal << ".0\n"
                     << "      }\n"
                     << "    }\n"
                     << "  ]\n"
@@ -168,6 +168,10 @@ namespace OneClickThrust
         fs::path folderRight = modOarRoot / "GreatswordThrustRight";
         fs::path folderLeft  = modOarRoot / "GreatswordThrustLeft";
 
+        if (fs::exists(modOarRoot, ec)) {
+            fs::remove_all(modOarRoot, ec);
+        }
+
         if (fs::exists(cfpaoRight, ec) || fs::exists(cfpaoLeft, ec)) {
             fs::create_directories(folderRight, ec);
             fs::create_directories(folderLeft, ec);
@@ -182,8 +186,8 @@ namespace OneClickThrust
                 rootJson.close();
             }
 
-            WriteOARSubmodJson(folderRight, "Greatsword Thrust Right", 950000, 0.0f);
-            WriteOARSubmodJson(folderLeft,  "Greatsword Thrust Left",  950001, 1.0f);
+            WriteOARSubmodJson(folderRight, "Greatsword Thrust Right", 950000, 0);
+            WriteOARSubmodJson(folderLeft,  "Greatsword Thrust Left",  950001, 1);
 
             bool linkedR = LinkAnimationFile(cfpaoRight, folderRight / "2hm_attackright.hkx");
             if (linkedR) {
@@ -203,36 +207,50 @@ namespace OneClickThrust
             isCFPAOLinked = (linkedR || linkedL);
             logger::info("CFPAO direccional enlazado. Estado: {}", isCFPAOLinked);
         } else {
-            if (fs::exists(modOarRoot, ec)) fs::remove_all(modOarRoot, ec);
             isCFPAOLinked = false;
         }
     }
     void UpdateThrustGraphVars()
     {
         bool active = (isTriggerActive || isModifierHeld);
+        int sideVal = preferLeftSide ? 1 : 0;
+
         if (auto player = RE::PlayerCharacter::GetSingleton()) {
             player->SetGraphVariableBool("bOneClickThrust", active);
-            player->SetGraphVariableBool("bThrustLeft", preferLeftSide);
+            player->SetGraphVariableInt("iThrustLeft", sideVal);
 
             RE::BSAnimationGraphManagerPtr graphManager;
             if (player->GetAnimationGraphManager(graphManager) && graphManager) {
                 for (auto& graph : graphManager->graphs) {
                     if (graph) {
                         graph->SetGraphVariableBool("bOneClickThrust", active);
-                        graph->SetGraphVariableBool("bThrustLeft", preferLeftSide);
+                        graph->SetGraphVariableInt("iThrustLeft", sideVal);
                     }
                 }
             }
         }
     }
 
-    // Envía un clic izquierdo real a nivel de Windows SendInput (mismo nivel de privilegios que Skyrim)
-    void SendHardwareLeftClick(bool a_down)
+    // Dispara el ataque normal tanto vía AttackBlockHandler como vía grafo de animación (1.ª y 3.ª persona)
+    void FirePlayerNormalAttack(bool a_pressed, float a_heldSecs)
     {
-        INPUT input{};
-        input.type = INPUT_MOUSE;
-        input.mi.dwFlags = a_down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP;
-        SendInput(1, &input, sizeof(INPUT));
+        auto player = RE::PlayerCharacter::GetSingleton();
+        if (!player) return;
+
+        auto controls = RE::PlayerControls::GetSingleton();
+        auto userEvents = RE::UserEvents::GetSingleton();
+        if (controls && controls->attackBlockHandler && userEvents) {
+            float val = a_pressed ? 1.0f : 0.0f;
+            if (auto btn = RE::ButtonEvent::Create(RE::INPUT_DEVICE::kMouse, userEvents->rightAttack, 0, val, a_heldSecs)) {
+                controls->attackBlockHandler->ProcessButton(btn, &controls->data);
+            }
+        }
+
+        if (a_pressed) {
+            player->NotifyAnimationGraph("attackStart");
+        } else {
+            player->NotifyAnimationGraph("attackRelease");
+        }
     }
 
     void ExecuteThrust()
@@ -241,12 +259,15 @@ namespace OneClickThrust
             return;
         }
 
+        auto player = RE::PlayerCharacter::GetSingleton();
+        if (!player || !player->IsWeaponDrawn()) {
+            return;
+        }
+
         if (!isCFPAOLinked) {
-            if (auto player = RE::PlayerCharacter::GetSingleton()) {
-                player->SetGraphVariableInt("iSyncTurnState", 0);
-                player->SetGraphVariableFloat("Direction", 0.0f);
-                player->NotifyAnimationGraph("attackPowerStartForward");
-            }
+            player->SetGraphVariableInt("iSyncTurnState", 0);
+            player->SetGraphVariableFloat("Direction", 0.0f);
+            player->NotifyAnimationGraph("attackPowerStartForward");
             return;
         }
 
@@ -254,12 +275,16 @@ namespace OneClickThrust
         UpdateThrustGraphVars();
 
         std::thread([]() {
-            // 1. Dispara clic izquierdo real para que Skyrim e IDA arranquen el golpe
-            SendHardwareLeftClick(true);
-            std::this_thread::sleep_for(std::chrono::milliseconds(30));
-            SendHardwareLeftClick(false);
+            SKSE::GetTaskInterface()->AddTask([]() {
+                FirePlayerNormalAttack(true, 0.0f);
+            });
 
-            // 2. Mantiene bOneClickThrust activo hasta superar el Arming Delay de IDA
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+
+            SKSE::GetTaskInterface()->AddTask([]() {
+                FirePlayerNormalAttack(false, 0.03f);
+            });
+
             std::this_thread::sleep_for(std::chrono::milliseconds(holdDurationMs));
 
             SKSE::GetTaskInterface()->AddTask([]() {
@@ -275,7 +300,7 @@ namespace OneClickThrust
             return false;
         }
 
-        // Lee la dirección horizontal del ratón sin bloquear jamás el movimiento de cámara
+        // Lee el movimiento lateral del ratón en tiempo real sin bloquear jamás la cámara
         if (auto mouse = a_event->AsMouseMoveEvent()) {
             if (mouse->mouseInputX < -3) {
                 preferLeftSide = true;
@@ -303,10 +328,8 @@ namespace OneClickThrust
 
             // 1. Disparo en 1 solo clic
             if (triggerKeyCode > 0 && key == triggerKeyCode && button->IsDown()) {
-                if (auto player = RE::PlayerCharacter::GetSingleton(); player && player->IsWeaponDrawn()) {
-                    ExecuteThrust();
-                    return true;
-                }
+                ExecuteThrust();
+                return true;
             }
 
             // 2. Tecla modificadora opcional
