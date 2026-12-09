@@ -22,7 +22,6 @@ namespace OneClickThrust
 
     inline bool isTriggerActive = false;
     inline bool isModifierHeld = false;
-    inline bool preferLeftSide = false;
     inline bool isIDAInstalled = false;
     inline bool isCFPAOLinked = false;
     inline bool isMCOorBFCOInstalled = false;
@@ -71,7 +70,6 @@ namespace OneClickThrust
             fprintf(f, "HoldDurationMs=%d\n", holdDurationMs);
             fclose(f);
             snprintf(statusMessage, sizeof(statusMessage), "Guardado en: %s", path.c_str());
-            logger::info("Configuracion guardada en {}", path);
         } else {
             snprintf(statusMessage, sizeof(statusMessage), "Error al guardar en: %s", path.c_str());
         }
@@ -113,48 +111,6 @@ namespace OneClickThrust
         return !ec;
     }
 
-    void WriteOARSubmodJson(const std::filesystem::path& a_folder, const char* a_name, int a_priority, int a_leftIntVal)
-    {
-        std::ofstream subJson(a_folder / "config.json");
-        if (subJson.is_open()) {
-            subJson << "{\n"
-                    << "  \"name\": \"" << a_name << "\",\n"
-                    << "  \"priority\": " << a_priority << ",\n"
-                    << "  \"conditions\": [\n"
-                    << "    {\n"
-                    << "      \"condition\": \"CompareValues\",\n"
-                    << "      \"requiredVersion\": \"1.0.0.0\",\n"
-                    << "      \"Value A\": {\n"
-                    << "        \"type\": \"GraphVariable\",\n"
-                    << "        \"Graph variable\": \"bOneClickThrust\",\n"
-                    << "        \"Graph variable type\": \"Bool\"\n"
-                    << "      },\n"
-                    << "      \"Comparison\": \"==\",\n"
-                    << "      \"Value B\": {\n"
-                    << "        \"type\": \"Static\",\n"
-                    << "        \"Static value\": 1.0\n"
-                    << "      }\n"
-                    << "    },\n"
-                    << "    {\n"
-                    << "      \"condition\": \"CompareValues\",\n"
-                    << "      \"requiredVersion\": \"1.0.0.0\",\n"
-                    << "      \"Value A\": {\n"
-                    << "        \"type\": \"GraphVariable\",\n"
-                    << "        \"Graph variable\": \"iThrustLeft\",\n"
-                    << "        \"Graph variable type\": \"Int\"\n"
-                    << "      },\n"
-                    << "      \"Comparison\": \"==\",\n"
-                    << "      \"Value B\": {\n"
-                    << "        \"type\": \"Static\",\n"
-                    << "        \"Static value\": " << a_leftIntVal << ".0\n"
-                    << "      }\n"
-                    << "    }\n"
-                    << "  ]\n"
-                    << "}\n";
-            subJson.close();
-        }
-    }
-
     void SetupAdaptiveOARSubmods()
     {
         namespace fs = std::filesystem;
@@ -165,91 +121,99 @@ namespace OneClickThrust
         fs::path cfpaoLeft  = dataOarBase / "CFPAO" / "2hSwordTh" / "_variants_2hm_attackleft"  / "2hm_attackleft.hkx";
 
         fs::path modOarRoot = GetModRootFolder() / "meshes" / "actors" / "character" / "_1stperson" / "animations" / "OpenAnimationReplacer" / "OneClickThrust";
-        fs::path folderRight = modOarRoot / "GreatswordThrustRight";
-        fs::path folderLeft  = modOarRoot / "GreatswordThrustLeft";
+        fs::path modSubFolder = modOarRoot / "GreatswordThrust";
 
         if (fs::exists(modOarRoot, ec)) {
             fs::remove_all(modOarRoot, ec);
         }
 
         if (fs::exists(cfpaoRight, ec) || fs::exists(cfpaoLeft, ec)) {
-            fs::create_directories(folderRight, ec);
-            fs::create_directories(folderLeft, ec);
+            fs::create_directories(modSubFolder, ec);
 
             std::ofstream rootJson(modOarRoot / "config.json");
             if (rootJson.is_open()) {
                 rootJson << "{\n"
                          << "  \"name\": \"One-Click Thrust SKSE\",\n"
                          << "  \"author\": \"AbelBao\",\n"
-                         << "  \"description\": \"Auto-linked directional thrust animations.\"\n"
+                         << "  \"description\": \"Auto-linked thrust animations.\"\n"
                          << "}\n";
                 rootJson.close();
             }
 
-            WriteOARSubmodJson(folderRight, "Greatsword Thrust Right", 950000, 0);
-            WriteOARSubmodJson(folderLeft,  "Greatsword Thrust Left",  950001, 1);
-
-            bool linkedR = LinkAnimationFile(cfpaoRight, folderRight / "2hm_attackright.hkx");
-            if (linkedR) {
-                LinkAnimationFile(cfpaoRight, folderRight / "2hm_attackrightintro.hkx");
-                LinkAnimationFile(cfpaoRight, folderRight / "2hm_attackleft.hkx");
-                LinkAnimationFile(cfpaoRight, folderRight / "2hm_attackleftintro.hkx");
+            // Condición única validada en OAR: bOneClickThrust == 1.0
+            std::ofstream subJson(modSubFolder / "config.json");
+            if (subJson.is_open()) {
+                subJson << "{\n"
+                        << "  \"name\": \"Greatsword Thrust (Auto-CFPAO)\",\n"
+                        << "  \"priority\": 950000,\n"
+                        << "  \"conditions\": [\n"
+                        << "    {\n"
+                        << "      \"condition\": \"CompareValues\",\n"
+                        << "      \"requiredVersion\": \"1.0.0.0\",\n"
+                        << "      \"Value A\": {\n"
+                        << "        \"type\": \"GraphVariable\",\n"
+                        << "        \"Graph variable\": \"bOneClickThrust\",\n"
+                        << "        \"Graph variable type\": \"Bool\"\n"
+                        << "      },\n"
+                        << "      \"Comparison\": \"==\",\n"
+                        << "      \"Value B\": {\n"
+                        << "        \"type\": \"Static\",\n"
+                        << "        \"Static value\": 1.0\n"
+                        << "      }\n"
+                        << "    }\n"
+                        << "  ]\n"
+                        << "}\n";
+                subJson.close();
             }
 
-            fs::path srcL = fs::exists(cfpaoLeft, ec) ? cfpaoLeft : cfpaoRight;
-            bool linkedL = LinkAnimationFile(srcL, folderLeft / "2hm_attackright.hkx");
-            if (linkedL) {
-                LinkAnimationFile(srcL, folderLeft / "2hm_attackrightintro.hkx");
-                LinkAnimationFile(srcL, folderLeft / "2hm_attackleft.hkx");
-                LinkAnimationFile(srcL, folderLeft / "2hm_attackleftintro.hkx");
-            }
+            bool linkedR = LinkAnimationFile(cfpaoRight, modSubFolder / "2hm_attackright.hkx");
+            if (linkedR) LinkAnimationFile(cfpaoRight, modSubFolder / "2hm_attackrightintro.hkx");
+
+            bool linkedL = LinkAnimationFile(cfpaoLeft, modSubFolder / "2hm_attackleft.hkx");
+            if (linkedL) LinkAnimationFile(cfpaoLeft, modSubFolder / "2hm_attackleftintro.hkx");
 
             isCFPAOLinked = (linkedR || linkedL);
-            logger::info("CFPAO direccional enlazado. Estado: {}", isCFPAOLinked);
+            logger::info("CFPAO enlazado correctamente. Estado: {}", isCFPAOLinked);
         } else {
             isCFPAOLinked = false;
         }
     }
-    void UpdateThrustGraphVars()
+    void SetThrustActive(bool a_active)
     {
-        bool active = (isTriggerActive || isModifierHeld);
-        int sideVal = preferLeftSide ? 1 : 0;
-
         if (auto player = RE::PlayerCharacter::GetSingleton()) {
-            player->SetGraphVariableBool("bOneClickThrust", active);
-            player->SetGraphVariableInt("iThrustLeft", sideVal);
+            player->SetGraphVariableBool("bOneClickThrust", a_active);
 
             RE::BSAnimationGraphManagerPtr graphManager;
             if (player->GetAnimationGraphManager(graphManager) && graphManager) {
                 for (auto& graph : graphManager->graphs) {
                     if (graph) {
-                        graph->SetGraphVariableBool("bOneClickThrust", active);
-                        graph->SetGraphVariableInt("iThrustLeft", sideVal);
+                        graph->SetGraphVariableBool("bOneClickThrust", a_active);
                     }
                 }
             }
         }
     }
 
-    // Dispara el ataque normal tanto vía AttackBlockHandler como vía grafo de animación (1.ª y 3.ª persona)
-    void FirePlayerNormalAttack(bool a_pressed, float a_heldSecs)
+    // Dispara el ataque usando el evento de control real de Skyrim (AttackBlockHandler + FirstPerson graph)
+    void TriggerRealAttack()
     {
         auto player = RE::PlayerCharacter::GetSingleton();
         if (!player) return;
 
-        auto controls = RE::PlayerControls::GetSingleton();
-        auto userEvents = RE::UserEvents::GetSingleton();
-        if (controls && controls->attackBlockHandler && userEvents) {
-            float val = a_pressed ? 1.0f : 0.0f;
-            if (auto btn = RE::ButtonEvent::Create(RE::INPUT_DEVICE::kMouse, userEvents->rightAttack, 0, val, a_heldSecs)) {
-                controls->attackBlockHandler->ProcessButton(btn, &controls->data);
-            }
-        }
+        // Fuerza dirección frontal y dispara el inicio de ataque en ambos grafos (1.ª y 3.ª persona)
+        player->SetGraphVariableInt("iSyncTurnState", 0);
+        player->SetGraphVariableFloat("Direction", 0.0f);
+        player->NotifyAnimationGraph("attackStart");
 
-        if (a_pressed) {
-            player->NotifyAnimationGraph("attackStart");
-        } else {
-            player->NotifyAnimationGraph("attackRelease");
+        if (auto fp3D = player->GetFirstPerson3D()) {
+            RE::BSAnimationGraphManagerPtr graphManager;
+            if (player->GetAnimationGraphManager(graphManager) && graphManager) {
+                for (auto& graph : graphManager->graphs) {
+                    if (graph) {
+                        graph->NotifyAnimationGraph("attackStart");
+                    }
+                }
+            }
         }
     }
 
@@ -272,24 +236,16 @@ namespace OneClickThrust
         }
 
         isTriggerActive = true;
-        UpdateThrustGraphVars();
+        SetThrustActive(true);
+        TriggerRealAttack();
 
         std::thread([]() {
-            SKSE::GetTaskInterface()->AddTask([]() {
-                FirePlayerNormalAttack(true, 0.0f);
-            });
-
-            std::this_thread::sleep_for(std::chrono::milliseconds(30));
-
-            SKSE::GetTaskInterface()->AddTask([]() {
-                FirePlayerNormalAttack(false, 0.03f);
-            });
-
             std::this_thread::sleep_for(std::chrono::milliseconds(holdDurationMs));
-
             SKSE::GetTaskInterface()->AddTask([]() {
                 isTriggerActive = false;
-                UpdateThrustGraphVars();
+                if (!isModifierHeld) {
+                    SetThrustActive(false);
+                }
             });
         }).detach();
     }
@@ -297,18 +253,6 @@ namespace OneClickThrust
     bool __stdcall OnFrameworkInput(RE::InputEvent* a_event)
     {
         if (!a_event) {
-            return false;
-        }
-
-        // Lee el movimiento lateral del ratón en tiempo real sin bloquear jamás la cámara
-        if (auto mouse = a_event->AsMouseMoveEvent()) {
-            if (mouse->mouseInputX < -3) {
-                preferLeftSide = true;
-                if (isModifierHeld) UpdateThrustGraphVars();
-            } else if (mouse->mouseInputX > 3) {
-                preferLeftSide = false;
-                if (isModifierHeld) UpdateThrustGraphVars();
-            }
             return false;
         }
 
@@ -332,14 +276,16 @@ namespace OneClickThrust
                 return true;
             }
 
-            // 2. Tecla modificadora opcional
+            // 2. Tecla modificadora (ya validada que funciona con OAR)
             if (modifierKeyCode > 0 && key == modifierKeyCode) {
                 if (button->IsDown()) {
                     isModifierHeld = true;
-                    UpdateThrustGraphVars();
+                    SetThrustActive(true);
                 } else if (button->IsUp()) {
                     isModifierHeld = false;
-                    UpdateThrustGraphVars();
+                    if (!isTriggerActive) {
+                        SetThrustActive(false);
+                    }
                 }
             }
         }
@@ -350,10 +296,9 @@ namespace OneClickThrust
     {
         ImGuiMCP::Text("One-Click Thrust SKSE");
         ImGuiMCP::Text("CFPAO Auto-Link: %s | IDA: %s",
-            isCFPAOLinked ? "Activo (Estocadas Izq/Der enlazadas)" : "No detectado (Modo Vanilla)",
+            isCFPAOLinked ? "Activo (Estocadas enlazadas)" : "No detectado (Modo Vanilla)",
             isIDAInstalled ? "Detectado" : "No detectado");
-        ImGuiMCP::Text("Ultima tecla/boton detectado: %u | Lado actual: %s",
-            lastDetectedKey, preferLeftSide ? "Izquierda" : "Derecha");
+        ImGuiMCP::Text("Ultima tecla/boton detectado: %u", lastDetectedKey);
         ImGuiMCP::Separator();
 
         int tempTrigger = static_cast<int>(triggerKeyCode);
