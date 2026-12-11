@@ -200,23 +200,15 @@ namespace OneClickThrust
         auto player = RE::PlayerCharacter::GetSingleton();
         if (!player) return;
 
-        // Fuerza dirección frontal y dispara el inicio de ataque en ambos grafos (1.ª y 3.ª persona)
         player->SetGraphVariableInt("iSyncTurnState", 0);
         player->SetGraphVariableFloat("Direction", 0.0f);
         player->NotifyAnimationGraph("attackStart");
 
-        if (auto fp3D = player->GetFirstPerson3D()) {
-            RE::BSAnimationGraphManagerPtr graphManager;
-            if (player->GetAnimationGraphManager(graphManager) && graphManager) {
-                for (auto& graph : graphManager->graphs) {
-                    if (graph) {
-                        graph->NotifyAnimationGraph("attackStart");
-                    }
-                }
-            }
+        RE::BSAnimationGraphManagerPtr graphManager;
+        if (player->GetAnimationGraphManager(graphManager) && graphManager) {
+            graphManager->NotifyAnimationGraph("attackStart");
         }
     }
-
     void ExecuteThrust()
     {
         if (isTriggerActive || isMCOorBFCOInstalled) {
