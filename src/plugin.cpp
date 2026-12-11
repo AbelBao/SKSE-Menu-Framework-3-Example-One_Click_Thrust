@@ -203,12 +203,7 @@ namespace OneClickThrust
         player->SetGraphVariableInt("iSyncTurnState", 0);
         player->SetGraphVariableFloat("Direction", 0.0f);
         player->NotifyAnimationGraph("attackStart");
-
-        RE::BSAnimationGraphManagerPtr graphManager;
-        if (player->GetAnimationGraphManager(graphManager) && graphManager) {
-            graphManager->NotifyAnimationGraph("attackStart");
-        }
-    }
+        
     void ExecuteThrust()
     {
         if (isTriggerActive || isMCOorBFCOInstalled) {
