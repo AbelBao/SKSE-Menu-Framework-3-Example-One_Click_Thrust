@@ -3,6 +3,7 @@
 #include "SKSEMenuFramework.h"
  
 #include <Windows.h>
+#undef GetObject
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
