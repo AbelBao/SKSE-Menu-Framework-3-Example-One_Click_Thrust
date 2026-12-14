@@ -256,20 +256,23 @@ namespace OneClickThrust
         return weapon && weapon->IsTwoHandedSword();
     }
  
-        // Ejecuta la acción de ataque del juego usando los FormIDs nativos de Skyrim.esm
-    bool PerformAction(RE::PlayerCharacter* a_player, RE::FormID a_actionFormID)
+          // Dispara un ataque normal real en el motor sin pasar por el hook de ratón de IDA
+    void TriggerDirectEngineAttack(RE::PlayerCharacter* a_player)
     {
-        auto action = RE::TESForm::LookupByID<RE::BGSAction>(a_actionFormID);
-        if (!action) return false;
+        if (!a_player) return;
 
-        auto data = RE::TESActionData::Create();
-        if (!data) return false;
+        // 1. Notifica directamente al grafo de 1.ª y 3.ª persona (IDA no intercepta esto)
+        a_player->NotifyAnimationGraph("attackStart");
 
-        data->source.reset(a_player);
-        data->action = action;
-        const bool ok = data->Process();
-        delete data;
-        return ok;
+        // 2. Cierra la pulsación a los 40 ms para que sea golpe rápido y no ataque potente
+        std::thread([]() {
+            std::this_thread::sleep_for(Ms(40));
+            SKSE::GetTaskInterface()->AddTask([]() {
+                if (auto pc = RE::PlayerCharacter::GetSingleton()) {
+                    pc->NotifyAnimationGraph("attackRelease");
+                }
+            });
+        }).detach();
     }
 
     void ExecuteThrust()
@@ -286,10 +289,13 @@ namespace OneClickThrust
             auto pc = RE::PlayerCharacter::GetSingleton();
             if (!pc) return;
             SetThrustSide(side);
-            // 0x13005 = ActionRightAttack (con CFPAO), 0x13006 = ActionRightPowerAttack (respaldo Vanilla)
-            const RE::FormID actionID = isCFPAOLinked ? 0x13005 : 0x13006;
-            const bool ok = PerformAction(pc, actionID);
-            logger::info("Boton de estocada: lado={}, accion aceptada={}", static_cast<int>(side), ok);
+
+            if (isCFPAOLinked) {
+                TriggerDirectEngineAttack(pc);
+            } else {
+                pc->NotifyAnimationGraph("attackPowerStartForward");
+            }
+            logger::info("Boton de estocada ejecutado: lado={}", static_cast<int>(side));
         });
 
         std::thread([ms = thrustWindowMs]() {
@@ -301,7 +307,6 @@ namespace OneClickThrust
         }).detach();
     }
 
- 
     // ---------------------------------------------------------------- Entrada
  
     class InputSink : public RE::BSTEventSink<RE::InputEvent*>
