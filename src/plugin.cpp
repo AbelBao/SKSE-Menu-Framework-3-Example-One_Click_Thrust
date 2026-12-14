@@ -5,6 +5,7 @@
 #include <Windows.h>
 #undef GetObject
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -255,44 +256,42 @@ namespace OneClickThrust
         return weapon && weapon->IsTwoHandedSword();
     }
  
-    // Ejecuta la acción de ataque del juego (como un clic), no solo la animación
-    bool PerformAction(RE::PlayerCharacter* a_player, RE::DEFAULT_OBJECT a_actionId)
+        // Ejecuta la acción de ataque del juego usando los FormIDs nativos de Skyrim.esm
+    bool PerformAction(RE::PlayerCharacter* a_player, RE::FormID a_actionFormID)
     {
-        auto defaults = RE::BGSDefaultObjectManager::GetSingleton();
-        auto form = defaults ? defaults->GetObject(a_actionId) : nullptr;
-        auto action = form ? form->As<RE::BGSAction>() : nullptr;
+        auto action = RE::TESForm::LookupByID<RE::BGSAction>(a_actionFormID);
         if (!action) return false;
- 
+
         auto data = RE::TESActionData::Create();
         if (!data) return false;
+
         data->source.reset(a_player);
         data->action = action;
         const bool ok = data->Process();
-        data->~TESActionData();
-        RE::free(data);
+        delete data;
         return ok;
     }
- 
+
     void ExecuteThrust()
     {
         auto player = RE::PlayerCharacter::GetSingleton();
         if (isTriggerActive || !player || !player->IsWeaponDrawn() || !HasGreatsword(player)) {
             return;
         }
- 
+
         isTriggerActive = true;
         const Side side = CurrentSide();
- 
+
         SKSE::GetTaskInterface()->AddTask([side]() {
             auto pc = RE::PlayerCharacter::GetSingleton();
             if (!pc) return;
             SetThrustSide(side);
-            // Sin CFPAO: ataque potente vanilla como alternativa
-            const bool ok = PerformAction(pc, isCFPAOLinked ? RE::DEFAULT_OBJECT::kActionRightAttack
-                                                            : RE::DEFAULT_OBJECT::kActionRightPowerAttack);
+            // 0x13005 = ActionRightAttack (con CFPAO), 0x13006 = ActionRightPowerAttack (respaldo Vanilla)
+            const RE::FormID actionID = isCFPAOLinked ? 0x13005 : 0x13006;
+            const bool ok = PerformAction(pc, actionID);
             logger::info("Boton de estocada: lado={}, accion aceptada={}", static_cast<int>(side), ok);
         });
- 
+
         std::thread([ms = thrustWindowMs]() {
             std::this_thread::sleep_for(Ms(ms));
             SKSE::GetTaskInterface()->AddTask([]() {
@@ -301,6 +300,7 @@ namespace OneClickThrust
             });
         }).detach();
     }
+
  
     // ---------------------------------------------------------------- Entrada
  
